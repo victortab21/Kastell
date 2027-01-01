@@ -13,3 +13,13 @@ def test_demo_runs_offline_and_writes_report(tmp_path, monkeypatch):
     page = (tmp_path / "report.html").read_text(encoding="utf-8")
     assert "dev-smarttv0c" in page
     assert (tmp_path / "graph.ttl").stat().st_size > 0
+
+
+def test_infected_demo_shows_the_alerts(tmp_path, monkeypatch):
+    monkeypatch.setenv("KASTELL_DATA_DIR", "unused")
+    monkeypatch.setenv("LLM_ENABLED", "true")
+    result = CliRunner().invoke(app, ["demo", "--infected", "--out-dir", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert "3 alerts" in result.output
+    page = (tmp_path / "report.html").read_text(encoding="utf-8")
+    assert page.count("<article class='alert") == 3

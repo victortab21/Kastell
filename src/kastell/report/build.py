@@ -9,6 +9,8 @@ from string import Template
 from pydantic import BaseModel
 
 from kastell.classify.models import DomainLabel
+from kastell.detect.alerts import RULES
+from kastell.detect.explain import ExplainedAlert
 from kastell.graph.nl_query import LANGUAGES
 from kastell.normalize import NormalizedQuery
 from kastell.report import charts
@@ -98,6 +100,41 @@ def analysis_html(investigation: dict | None) -> str:
     return "".join(parts)
 
 
+def alerts_html(alerts: list[ExplainedAlert], names: dict[str, str]) -> str:
+    """One card per alert. Everything is escaped: the domain names come from the attacker."""
+    if not alerts:
+        return (
+            "<p class='ok'>No signs of malware in these DNS queries. That does not prove the"
+            " devices are clean.</p>"
+        )
+    cards = []
+    for item in alerts:
+        a, rule = item.alert, RULES[item.alert.rule]
+        device = f"{names[a.device]} ({a.device})" if a.device in names else a.device
+        opinion = (
+            f"<p><b>LLM opinion:</b> {html.escape(item.opinion.replace('_', ' '))}."
+            f" <b>Next step:</b> {html.escape(item.next_step)}</p>"
+            if item.opinion
+            else ""
+        )
+        samples = "".join(f"<li><code>{html.escape(n)}</code></li>" for n in a.samples)
+        technique = f"https://attack.mitre.org/techniques/{rule.mitre.replace('.', '/')}/"
+        cards.append(
+            f"<article class='alert {a.severity}'>"
+            f"<h3><span class='badge'>{a.severity}</span> {html.escape(rule.title)}</h3>"
+            f"<p class='note'>{html.escape(device)} &middot; {html.escape(a.target)} &middot;"
+            f" {a.start:%Y-%m-%d %H:%M} to {a.end:%H:%M} UTC &middot;"
+            f" <a href='{technique}'>MITRE ATT&amp;CK {rule.mitre}</a></p>"
+            f"<p>{html.escape(item.text)}</p>{opinion}"
+            f"<details><summary>Example names</summary><ul>{samples}</ul></details>"
+            "</article>"
+        )
+    return (
+        "<p class='note'>Signs of malware in how a device uses DNS. An alert is a reason to"
+        " look closer, not proof of an infection.</p>" + "".join(cards)
+    )
+
+
 def build_report(
     queries: list[NormalizedQuery],
     labels: dict[str, DomainLabel],
@@ -106,6 +143,7 @@ def build_report(
     investigation: dict | None = None,
     device_names: dict[str, str] | None = None,
     language: str = "en",
+    alerts: list[ExplainedAlert] | None = None,
 ) -> Path:
     stats = compute(queries, labels)
 
@@ -160,6 +198,7 @@ def build_report(
         receivers="<div class='cols3'>" + "".join(receivers) + "</div>",
         device_sections="".join(sections),
         analysis=analysis_html(investigation),
+        alerts=alerts_html(alerts or [], device_names or {}),
     )
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page, encoding="utf-8")
