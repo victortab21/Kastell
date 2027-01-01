@@ -26,6 +26,16 @@
   .findings li { margin-bottom: 0.3rem; }
   pre { white-space: pre-wrap; font-size: 0.8rem; background: #fff; padding: 0.4rem; }
   .note { color: #666; font-size: 0.85rem; }
+  .ok { background: #eefaf6; border-left: 3px solid #00b894; padding: 0.6rem 0.9rem; }
+  .alert { border: 1px solid #e5e5e5; border-left: 4px solid #b36b00; border-radius: 8px;
+           padding: 0.2rem 1rem 0.8rem; margin: 0.8rem 0; }
+  .alert.high { border-left-color: #c0392b; }
+  .alert h3 { margin: 0.6rem 0 0.2rem; }
+  .alert p { margin: 0.4rem 0; }
+  .alert code { overflow-wrap: anywhere; font-size: 0.8rem; }
+  .badge { background: #b36b00; color: #fff; border-radius: 4px; padding: 0.1rem 0.5rem;
+           font-size: 0.75rem; text-transform: uppercase; vertical-align: middle; }
+  .alert.high .badge { background: #c0392b; }
 </style>
 </head>
 <body>
@@ -44,6 +54,9 @@
        3. change repeat(4, 1fr) to repeat(5, 1fr) in .tiles, run `kastell report --no-llm`
           and open data/report.html. -->
 </div>
+
+<h2>Security alerts</h2>
+$alerts
 
 $analysis
 

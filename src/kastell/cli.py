@@ -183,12 +183,13 @@ def classify_run(
     from kastell.classify.blocklist import load_blocklist
     from kastell.classify.cache import LabelCache
     from kastell.classify.classifier import classify_domains
+    from kastell.detect.tunnel import hide_tunnel_data
     from kastell.normalize import normalize
 
     s = load_settings()
     blocklist = load_blocklist(_blocklist_path(s))
     records = storage.fetch_records(storage.connect(_db_path(s)))
-    hosts = [q.qname for q in normalize(records, blocklist)]
+    hosts = [q.qname for q in hide_tunnel_data(normalize(records, blocklist))]
 
     use_llm = s.llm_enabled and not no_llm
     client = _llm_client(s) if use_llm else None
@@ -363,11 +364,12 @@ def _load_graph(s: Settings, warn: bool = False):
     """Stored queries + cached labels -> RDF graph."""
     from kastell.classify.blocklist import load_blocklist
     from kastell.classify.cache import LabelCache
+    from kastell.detect.tunnel import hide_tunnel_data
     from kastell.graph.build import build_graph
     from kastell.normalize import normalize
 
     records = storage.fetch_records(storage.connect(_db_path(s)))
-    queries = normalize(records, load_blocklist(_blocklist_path(s)))
+    queries = hide_tunnel_data(normalize(records, load_blocklist(_blocklist_path(s))))
     labels = {lb.domain: lb for lb, _ in LabelCache(_db_path(s)).all()}
     if warn:
         _warn_unclassified(queries, labels)
@@ -478,6 +480,9 @@ def report(
     """Generate the static HTML report (open it in any browser)."""
     from kastell.classify.blocklist import load_blocklist
     from kastell.classify.cache import LabelCache
+    from kastell.detect.alerts import detect as find_alerts
+    from kastell.detect.explain import explain
+    from kastell.detect.tunnel import hide_tunnel_data
     from kastell.normalize import normalize
     from kastell.report.build import build_report, load_device_names
 
@@ -490,9 +495,12 @@ def report(
         raise typer.Exit(code=1)
     queries = normalize(records, load_blocklist(_blocklist_path(s)))
     labels = {lb.domain: lb for lb, _ in LabelCache(_db_path(s)).all()}
+    alerts = find_alerts(queries, labels)
+    queries = hide_tunnel_data(queries)
     if warn:
         _warn_unclassified(queries, labels)
     client = _llm_client(s) if s.llm_enabled and not no_llm else None
+    language = "es" if es else "en"
     investigation = _load_investigation(s)
     build_report(
         queries,
@@ -501,11 +509,52 @@ def report(
         client,
         investigation,
         load_device_names(),
-        language="es" if es else "en",
+        language=language,
+        alerts=explain(alerts, client, language, log=typer.echo),
     )
-    typer.echo(f"Report written to {out}")
+    typer.echo(f"Report written to {out} ({len(alerts)} security alerts)")
     if investigation is None:
         typer.echo("Tip: run `kastell informe` to add an LLM analysis of the whole graph.")
+
+
+@app.command()
+def detect(
+    no_llm: bool = typer.Option(False, "--no-llm", help="Standard explanations, no LLM."),
+    es: bool = typer.Option(False, "--es", help="LLM explanations in Spanish (castellano)."),
+) -> None:
+    """Look for signs of malware in the stored DNS queries."""
+    from kastell.classify.blocklist import load_blocklist
+    from kastell.classify.cache import LabelCache
+    from kastell.detect.alerts import RULES
+    from kastell.detect.alerts import detect as find_alerts
+    from kastell.detect.explain import explain
+    from kastell.detect.tunnel import hide_tunnel_data
+    from kastell.normalize import normalize
+
+    s = load_settings()
+    records = storage.fetch_records(storage.connect(_db_path(s)))
+    if not records:
+        typer.echo("No queries stored yet. Try the example: kastell demo --infected")
+        raise typer.Exit(code=1)
+    queries = normalize(records, load_blocklist(_blocklist_path(s)))
+    labels = {lb.domain: lb for lb, _ in LabelCache(_db_path(s)).all()}
+    _warn_unclassified(hide_tunnel_data(queries), labels)
+
+    alerts = find_alerts(queries, labels)
+    if not alerts:
+        typer.echo("No signs of malware found. That does not prove the devices are clean.")
+        return
+    client = _llm_client(s) if s.llm_enabled and not no_llm else None
+    typer.echo(f"{len(alerts)} alerts. An alert is a reason to look closer, not proof.")
+    for item in explain(alerts, client, "es" if es else "en", log=typer.echo):
+        a, rule = item.alert, RULES[item.alert.rule]
+        typer.echo(f"\n[{a.severity.upper()}] {rule.title}  (MITRE ATT&CK {rule.mitre})")
+        typer.echo(f"  Device : {a.device}   {a.start:%Y-%m-%d %H:%M} to {a.end:%H:%M} UTC")
+        typer.echo(f"  Target : {a.target}")
+        typer.echo(f"  Names  : {', '.join(n[:60] for n in a.samples[:3])}")
+        typer.echo(f"  {item.text}")
+        if item.opinion:
+            typer.echo(f"  LLM opinion: {item.opinion.replace('_', ' ')}. Next: {item.next_step}")
 
 
 def _investigation_path(s: Settings) -> Path:
@@ -560,7 +609,12 @@ def informe(
 
 
 @app.command()
-def demo(out_dir: Path = Path("data/demo")) -> None:
+def demo(
+    out_dir: Path = Path("data/demo"),
+    infected: bool = typer.Option(
+        False, "--infected", help="Add an invented infected device, to see the alerts."
+    ),
+) -> None:
     """Run the whole pipeline on the synthetic dataset: offline, no LLM, one command."""
     import os
 
@@ -574,6 +628,8 @@ def demo(out_dir: Path = Path("data/demo")) -> None:
 
     typer.echo("1/5 Loading the synthetic capture...")
     capture_import_jsonl(Path("examples/sample_capture.jsonl"))
+    if infected:
+        capture_import_jsonl(Path("examples/sample_infection.jsonl"))
     typer.echo("2/5 Normalising and summarising...")
     data_summary(top=5)
     typer.echo("3/5 Classifying (seed labels + tracker blocklist, no LLM)...")
@@ -582,6 +638,9 @@ def demo(out_dir: Path = Path("data/demo")) -> None:
     typer.echo("4/5 Building the knowledge graph...")
     graph_build(out=out_dir / "graph.ttl")
     graph_query(sparql="", example="trackers_per_device", list_examples=False)
+    if infected:
+        typer.echo("    Looking for signs of malware...")
+        detect(no_llm=True, es=False)
     typer.echo("5/5 Writing the report...")
     report(out=out_dir / "report.html", no_llm=True)
     typer.echo(f"\nDone. Open {out_dir / 'report.html'} in your browser.")

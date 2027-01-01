@@ -18,6 +18,9 @@ flowchart LR
   G --> R[kastell report<br/>static HTML]
   A --> R
   L --> E[kastell eval<br/>vs hand labels]
+  N --> M[kastell detect<br/>DGA, beaconing, tunnelling]
+  L --> M
+  M --> R
 ```
 
 ## Data flow
@@ -31,6 +34,7 @@ flowchart LR
 | Graph | `graph/build.py` | queries + labels → RDF (see `ontology.md`) |
 | Ask | `graph/nl_query.py` | question → SPARQL (read-only check) → result → answer |
 | Analyst | `graph/analyst.py` | graph → several LLM-chosen SPARQL queries → findings |
+| Detect | `detect/` | queries + labels → alerts (rules), explained by the LLM or a template |
 | Report | `report/` | stats + charts + findings → one HTML file |
 | Evaluate | `evaluate.py` | labels vs `eval/labels.csv` → accuracy, tracker precision/recall |
 
@@ -38,4 +42,5 @@ flowchart LR
 
 Only when an LLM is enabled, and only: host names (classification), the ontology and
 SPARQL results with pseudonymous device ids (questions, analyst), aggregated counts
-(summaries). Never IP or MAC addresses. Set `LLM_ENABLED=false` to keep everything local.
+(summaries), and the numbers behind each malware alert with up to 5 example names. Names that
+belong to a DNS tunnel are replaced by their parent domain first. Never IP or MAC addresses. Set `LLM_ENABLED=false` to keep everything local.

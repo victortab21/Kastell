@@ -22,6 +22,8 @@
 5. **Writes a report**: per-device activity, top categories and companies, who receives
    data, and an optional LLM analyst (`kastell informe`) that explores the graph with its
    own SPARQL queries before writing its findings.
+6. **Looks for malware** (`kastell detect`): three rules spot how infected devices use DNS,
+   each alert is mapped to MITRE ATT&CK, and the LLM explains it in plain language.
 
 ## How it works
 
@@ -34,6 +36,7 @@ flowchart LR
   E --> F[HTML report]
   E --> G[Questions → SPARQL]
   E --> H[LLM analyst]
+  C --> I[Malware rules] --> F
 ```
 
 More detail in [docs/architecture.md](docs/architecture.md) and
@@ -45,6 +48,7 @@ More detail in [docs/architecture.md](docs/architecture.md) and
 | --- | --- | --- |
 | LLM calls avoided by the blocklist (`shortcut` mode) | 10 of 41 host names (24%) | synthetic dataset |
 | LLM calls on a repeated run | 0 (everything cached) | tests |
+| Malware families (DGA) detected, out of 25 never seen in training | 19, with 0.1% false alarms (simulated devices) | [`eval/dga_results.md`](eval/dga_results.md) |
 | Benchmark questions with reference answers | 10 | `graph/nl_questions.py` |
 | Category accuracy, LLM (gemini-3.1-flash-lite) | 88% of 156 labelled domains | [`eval/results.md`](eval/results.md) |
 | Tracker detection F1: blocklist / LLM / list as shortcut / list as hint | 0.85 / 0.95 / 0.88 / 0.89 | [`eval/results.md`](eval/results.md) |
@@ -56,6 +60,33 @@ the laptop (24%).*
 
 The evaluation rows use 156 real public domain names, labelled by hand (drafted by Claude,
 reviewed by Víctor). Everything else published here comes from the synthetic dataset.
+
+## Malware detection
+
+![Alerts for the invented infected device](docs/img/alerts.png)
+
+*`kastell demo --infected`: an invented device, no real malware involved.*
+
+| Rule | What it looks for | MITRE ATT&CK |
+| --- | --- | --- |
+| DGA | 5 or more random-looking names in 10 minutes: malware searching for its server | [T1568.002](https://attack.mitre.org/techniques/T1568/002/) |
+| Beaconing | the same name at fixed intervals, from an owner that is not known | [T1071](https://attack.mitre.org/techniques/T1071/) |
+| Tunnelling | 30 or more long, always different subdomains: data leaving inside the names | [T1071.004](https://attack.mitre.org/techniques/T1071/004/) |
+
+- **Rules decide, the LLM explains.** Domain names are written by the attacker, so they
+  could carry instructions for the model (prompt injection). The LLM cannot remove an alert
+  or change its severity.
+- **Stolen data stays local.** The subdomains of a tunnel may contain private data, so they
+  are replaced by their parent domain before anything is sent to the LLM.
+- **One odd name is not an alert.** A single name catches 58% of malware names; asking for
+  five close together raises detection to 77% and lowers false alarms from 0.8% to 0.1%.
+- **What it misses:** malware that builds names from words or syllables (4 of the 25 families
+  are never detected), check-ins with a lot of random delay, and anything using encrypted
+  DNS. Only the DGA rule has been measured on real malware names.
+
+On two public captures of normal traffic (46 devices, 5,635 queries) the DGA and tunnelling
+rules raised no alerts. Beaconing raised two, for an Akamai and a Philips Hue domain, without
+classifying the domains first; domains with a known owner are skipped.
 
 ## Design decisions
 
@@ -114,6 +145,7 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate   |   Linux/macOS: source .venv/bin/activate
 pip install -e .
 kastell demo            # → data/demo/report.html
+kastell demo --infected # same, plus an invented infected device
 ```
 
 With a real network and an LLM:
@@ -124,6 +156,7 @@ kastell capture serve   # then point participating devices' DNS to this machine
 kastell classify run    # cache → LLM
 kastell ask "Which device contacted the most trackers?"
 kastell informe         # LLM analyst + HTML report in data/report.html
+kastell detect          # signs of malware, explained by the LLM (--es for Spanish)
 kastell informe --es    # same, written in Spanish (castellano)
 ```
 
