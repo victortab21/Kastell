@@ -48,7 +48,7 @@ More detail in [docs/architecture.md](docs/architecture.md) and
 | Benchmark questions with reference answers | 10 | `graph/nl_questions.py` |
 | Category accuracy, LLM (gemini-3.1-flash-lite) | 88% of 156 labelled domains | [`eval/results.md`](eval/results.md) |
 | Tracker detection F1: blocklist / LLM / list as shortcut / list as hint | 0.85 / 0.95 / 0.88 / 0.89 | [`eval/results.md`](eval/results.md) |
-| Question → SPARQL execution accuracy | _pending_ | `kastell ask --benchmark` |
+| Question → SPARQL execution accuracy (gemini-3.1-flash-lite) | 10 of 10 benchmark questions, on the synthetic demo data | `kastell ask --benchmark` |
 
 Example conclusion from the synthetic dataset: *in 2 hours, the smart TV sent 33% of
 its 578 DNS queries to advertising and tracking domains, more than the phone (26%) and
